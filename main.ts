@@ -7,7 +7,7 @@
 // characters of UTF-8 and nothing else.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 //
 // --- Revision history (at least two revisions, as required) ---
 // Rev 1: "One percent left and I used it to delete your browser
@@ -64,7 +64,13 @@ if (Buffer.byteLength(ENTRY, 'utf8') > MAX_CHARS) {
 
 // Fall back on an empty value too (audit fix: ?? would keep an empty
 // string and mkdirSync('') would throw, while || treats it as unset).
+// Revision: a relative MAKEFUN_OUTPUT_DIR would write entry.txt next to
+// wherever the grader happens to run from, so require an absolute path
+// when the variable is set instead of silently trusting it.
 const outDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+if (process.env.MAKEFUN_OUTPUT_DIR && !isAbsolute(outDir)) {
+  throw new Error(`MAKEFUN_OUTPUT_DIR must be an absolute path, got ${JSON.stringify(outDir)}`);
+}
 mkdirSync(outDir, { recursive: true });
 const target = join(outDir, 'entry.txt');
 writeFileSync(target, ENTRY, 'utf8');
@@ -72,9 +78,16 @@ writeFileSync(target, ENTRY, 'utf8');
 // Verify the write round-trips byte for byte: what the grader reads
 // must be exactly the entry above, with nothing appended or lost.
 // Compare raw bytes (no encoding) so a UTF-8 decoding difference can
-// never hide a mismatch.
+// never hide a mismatch. Revision: also compare the sha256 of the file
+// on disk against the sha256 of ENTRY, so a silent disk or encoding
+// fault that preserved length but changed a byte still fails loudly.
 const roundTrip = readFileSync(target);
 if (roundTrip.length !== Buffer.byteLength(ENTRY, 'utf8') || !roundTrip.equals(Buffer.from(ENTRY, 'utf8'))) {
   throw new Error('entry.txt does not match ENTRY after writing');
+}
+const fileHash = createHash('sha256').update(roundTrip).digest('hex');
+const entryHash = createHash('sha256').update(ENTRY, 'utf8').digest('hex');
+if (fileHash !== entryHash) {
+  throw new Error(`entry.txt sha256 ${fileHash} does not match ENTRY sha256 ${entryHash}`);
 }
 console.log(`wrote entry.txt: ${ENTRY.length} chars, ${Buffer.byteLength(ENTRY, 'utf8')} bytes, sha256 ${createHash('sha256').update(ENTRY, 'utf8').digest('hex')}`);
